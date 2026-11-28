@@ -165,9 +165,20 @@ bash {microvm_template} --image {oci_image} --vmid {cluster_id} \
 
         install_env = f'INSTALL_K3S_VERSION={k3s_version} INSTALL_K3S_SKIP_START=true INSTALL_K3S_SKIP_ENABLE=true'
 
-        qa_exec(cluster_id, f'{install_env} /root/k3s-install.sh server > /k3s_install_server.log 2>&1; '
-                            f'{install_env} /root/k3s-install.sh agent > /k3s_install_agent.log 2>&1; '
-                            'rm -f /root/k3s-install.sh')
+        qa_write(cluster_id, '/etc/resolv.conf', f'nameserver {network_dns}\n')
+        installed = qa_exec(cluster_id,
+                            f'({install_env} /root/k3s-install.sh server > /k3s_install_server.log 2>&1 '
+                            '|| { tail -n 20 /k3s_install_server.log; exit 1; }) && '
+                            f'({install_env} /root/k3s-install.sh agent > /k3s_install_agent.log 2>&1 '
+                            '|| { tail -n 20 /k3s_install_agent.log; exit 1; }) && '
+                            'test -x /usr/local/bin/k3s && test -x /usr/local/bin/kubectl && '
+                            'test -f /etc/systemd/system/k3s.service && '
+                            'test -f /etc/systemd/system/k3s-agent.service && '
+                            'rm -f /root/k3s-install.sh && echo installed')
+        if installed != 'installed':
+            kabort(f'{kname}k3s', 'k3s install failed or required files are missing. '
+                   f'Check /k3s_install_server.log and /k3s_install_agent.log on VM {cluster_id}.\n'
+                   + (installed if not installed.startswith('no output-') else ''))
 
         qa_exec(cluster_id,
                 f'useradd -m -s /bin/bash -G sudo {localuser} 2>/dev/null; '
@@ -175,7 +186,6 @@ bash {microvm_template} --image {oci_image} --vmid {cluster_id} \
                 f'mkdir -p /home/{localuser}/.ssh /etc/sudoers.d /etc/rancher/k3s /var/lib/rancher/k3s/server/manifests')
         qa_write(cluster_id, f'/home/{localuser}/.ssh/authorized_keys', f'{localsshkey}\n', '600')
         qa_write(cluster_id, f'/etc/sudoers.d/{localuser}', f'{localuser} ALL=(ALL) NOPASSWD:ALL\n', '440')
-        qa_write(cluster_id, '/etc/resolv.conf', f'nameserver {network_dns}\n')
         qa_write(cluster_id, f'/var/lib/rancher/k3s/server/manifests/kopsrox-{cluster_name}.yaml', kopsrox_manifest())
         qa_write(cluster_id, '/etc/rancher/k3s/registries.yaml', k3s_registries())
         qa_exec(cluster_id, f'chown -R {localuser}:{localuser} /home/{localuser}/.ssh')

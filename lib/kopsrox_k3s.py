@@ -48,7 +48,10 @@ def k3s_join(vmid: int, nodetype: str, token: str | None = None) -> None:
         token = get_k3s_token() or ''
     service = k3s_service(nodetype)
     qa_write(vmid, '/etc/rancher/k3s/config.yaml', k3s_config(nodetype, token))
-    qa_exec(vmid, f'systemctl enable --now {service} > /k3s_{nodetype}_install.log 2>&1')
+    log = f'/k3s_{nodetype}_install.log'
+    started = qa_exec(vmid, f'systemctl enable --now {service} > {log} 2>&1 && echo started || cat {log}')
+    if started != 'started':
+        kabort(f'k3s_{nodetype}', f'failed to start {service} on {vmnames[vmid]}:\n{started}')
 
 def k3s_wait_ready(vmid: int, vmname: str) -> None:
     wait: int = 20
