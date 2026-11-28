@@ -91,11 +91,10 @@ def config_drift() -> list[str]:
                      f'to apply it to the running cluster')
 
     if g.get('image_config_hash_baked') and g['image_config_hash_baked'] != config_hash(IMAGE_CONFIG_OPTS):
-        drift.append('kopsrox.ini image settings ( oci_image, localuser/pass/sshkey, network_dns, '
-                     'extra_packages, nfs_* ) changed since the image was built - run "image create" to apply')
+        drift.append('kopsrox.ini image settings have changed since the image was built - run "image create"')
 
     if g.get('cluster_config_hash_baked') and g['cluster_config_hash_baked'] != config_hash(CLUSTER_CONFIG_OPTS):
-        drift.append('kopsrox.ini cluster settings ( s3_*, masters, workers, kubelet_args ) changed '
+        drift.append('kopsrox.ini cluster settings changed '
                      'since the cluster was built - run "cluster update" to apply')
 
     return drift
