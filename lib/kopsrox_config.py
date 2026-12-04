@@ -105,6 +105,11 @@ def microvm_version() -> str:
                           text = True, capture_output = True).stdout.strip()
 
 
+def debian_version_at_least(version: str, minimum: str) -> bool:
+    return subprocess.run(['dpkg', '--compare-versions', version, 'ge', minimum],
+                          capture_output=True).returncode == 0
+
+
 # network calls, so only "config check" pays for them
 def microvm_release_notice(kname: str) -> None:
     installed = microvm_version()
@@ -367,7 +372,7 @@ def init(verb: str, cmd: str) -> None:
         microvm_ver = g['microvm_ver']
         if microvm_ver == 'none':
             kabort(g['kname'], 'pve-microvm is not installed - see README.md')
-        if tuple(map(int, microvm_ver.split('-')[0].split('.'))) < (0, 3, 24):
+        if not debian_version_at_least(microvm_ver, '0.3.24'):
             kabort(g['kname'], f'pve-microvm {microvm_ver} is too old - kopsrox needs 0.3.24 or later')
 
         network_bridge = g['network_bridge']

@@ -23,7 +23,7 @@ fi
 # dpkg rather than command -v: libelf-dev/libssl-dev ship headers, no binary.
 # collect them all - the compile would otherwise fail on one at a time
 missing=
-for pkg in build-essential flex bison libelf-dev bc libssl-dev wget cpio curl; do
+for pkg in build-essential flex bison libelf-dev bc libssl-dev wget cpio curl file; do
     dpkg-query -W -f '${Version}' "$pkg" > /dev/null 2>&1 || missing="$missing $pkg"
 done
 if [ -n "$missing" ]; then

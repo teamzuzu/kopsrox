@@ -3,6 +3,7 @@
 import os
 import re
 from datetime import datetime
+from shlex import quote
 
 import requests
 
@@ -14,6 +15,7 @@ from kopsrox_config import (
     cluster_id,
     cluster_name,
     config_hash,
+    debian_version_at_least,
     disc_vms,
     extra_packages,
     image_info,
@@ -51,26 +53,41 @@ def patch_microvm_template() -> str:
             packages.append(pkg)
     if nfs_server != '' and 'nfs-common' not in packages:
         packages.append('nfs-common')
-    extra_pkgs = (' ' + ' '.join(packages)) if packages else ''
-
     with open('/usr/bin/pve-microvm-template') as source:
         template_script = source.read()
     base_pkgs = 'systemd systemd-sysv ca-certificates curl dbus'
-    udev = ' udev' if f'PKGS="iproute2 isc-dhcp-client {base_pkgs} udev"' in template_script else ''
+    array_packages = f'PKGS=(iproute2 isc-dhcp-client {base_pkgs} udev)'
+    if array_packages in template_script:
+        package_patch = (
+            array_packages,
+            f'PKGS=(iproute2 {base_pkgs} udev sudo systemd-timesyncd '
+            + ' '.join(map(quote, packages)) + ')',
+        )
+    else:
+        udev = ' udev' if f'PKGS="iproute2 isc-dhcp-client {base_pkgs} udev"' in template_script else ''
+        package_patch = (
+            f'PKGS="iproute2 isc-dhcp-client {base_pkgs}{udev}"',
+            f'PKGS="iproute2 {base_pkgs}{udev} sudo systemd-timesyncd {" ".join(packages)}"',
+        )
+
+    resolver = 'ensure_rootfs_resolver "$ROOTFS_DIR"'
+    resolver_check = ''
+    if 'pve_microvm_ensure_resolv_conf "$1"' in template_script:
+        # Let upstream validate the rootfs destination before overriding its DNS.
+        resolver_check = resolver + '\n'
 
     # ( old, new ) - each must match or upstream changed and we bail
     patches = [
         # upstream uses the host's dns, which the guest may not reach. rm -f
         # first - what it left may be a symlink
-        ('ensure_rootfs_resolver "$ROOTFS_DIR"',
-         f'rm -f "$ROOTFS_DIR/etc/resolv.conf"\n'
-         f'echo "nameserver {network_dns}" > "$ROOTFS_DIR/etc/resolv.conf"'),
+        (resolver,
+         resolver_check + 'rm -f "$ROOTFS_DIR/etc/resolv.conf"\n'
+         f'printf "nameserver %s\\n" {quote(network_dns)} > "$ROOTFS_DIR/etc/resolv.conf"'),
         ('''        ln -sf ../microvm-setup.service \\
             "$ROOTFS_DIR/etc/systemd/system/multi-user.target.wants/microvm-setup.service"''',
          '        : # kopsrox: microvm-setup not enabled'),
 
-        (f'PKGS="iproute2 isc-dhcp-client {base_pkgs}{udev}"',
-         f'PKGS="iproute2 {base_pkgs}{udev} sudo systemd-timesyncd{extra_pkgs}"'),
+        package_patch,
         # with udev installed it would fight microvm-console for ttyS0
         ('systemctl enable serial-getty@ttyS0.service 2>/dev/null || true',
          'systemctl mask serial-getty@ttyS0.service 2>/dev/null || true'),
@@ -89,10 +106,11 @@ def patch_microvm_template() -> str:
         "unless ($type eq 'images' || $type eq 'vm-vol') && defined($owner) && $owner == $vmid;")
 
     # Preserve the unit's quotes and systemd dollar escapes through bash -c "...".
-    template_script = re.sub(
-        r'''^ExecStart=/bin/sh -c '\. /etc/microvm-static-net .*printf "\[Match\].*$''',
-        lambda match: match[0].replace('"', r'\"').replace('$', r'\$'),
-        template_script, flags=re.MULTILINE)
+    if "<<'DEBIANSETUP'" not in template_script:
+        template_script = re.sub(
+            r'''^ExecStart=/bin/sh -c '\. /etc/microvm-static-net .*printf "\[Match\].*$''',
+            lambda match: match[0].replace('"', r'\"').replace('$', r'\$'),
+            template_script, flags=re.MULTILINE)
 
     patched_path = './lib/scripts/microvm-template.sh'
     open(patched_path, 'w').write(template_script)
@@ -100,8 +118,11 @@ def patch_microvm_template() -> str:
     return patched_path
 
 
-def image_create() -> None:
+def image_create(trust_image: bool = False) -> None:
     kname = 'image_'
+    microvm_version = kopsrox_config.microvm_ver
+    requires_free_id = debian_version_at_least(microvm_version, '0.4.4~')
+    requires_trust = debian_version_at_least(microvm_version, '0.4.6~')
 
     current_config = kopsrox_config.template_conf.split('\n[', 1)[0]
     if cluster_id in disc_vms and not re.search(r'^template:[ \t]*1[ \t]*$', current_config, re.MULTILINE):
@@ -112,6 +133,16 @@ def image_create() -> None:
                f'If you confirm it is safe to remove, shut it down if running with '
                f'sudo qm shutdown {cluster_id}, then run sudo qm destroy {cluster_id}.\n'
                'Retry ./kopsrox.py image create after removing the VM.')
+
+    if requires_free_id and cluster_id in disc_vms:
+        kabort(f'{kname}check',
+               f'pve-microvm requires a free ID, and template {cluster_id} already exists. '
+               'Use ./kopsrox.py image destroy to retire it when it is safe to remove, then retry.')
+
+    if requires_trust and not trust_image:
+        kabort(f'{kname}check',
+               f'Template preparation runs code from {oci_image} as host root. '
+               'If you trust this image, run ./kopsrox.py image create --trust-image.')
 
     kplan(7, f'creating {cluster_name}-i0 / {oci_image}')
 
@@ -138,18 +169,19 @@ def image_create() -> None:
 
     microvm_template = patch_microvm_template()
     # v0.4.3 checks storage before removing an existing template.
-    microvm_version = tuple(map(int, kopsrox_config.microvm_ver.split('-')[0].split('.')))
-    if microvm_version < (0, 4, 3) and cluster_id in disc_vms:
+    if not debian_version_at_least(microvm_version, '0.4.3~') and cluster_id in disc_vms:
         prox_destroy(cluster_id)
+    refresh_arg = '' if requires_free_id else ' --refresh'
+    trust_arg = ' --trust-image' if requires_trust else ''
 
     with kstep(f'{kname}template', f'creating {cluster_name} template') as step:
         # pve-microvm >= 0.3.27 resolves its scratch root to /tmp, which is tmpfs
         # on a stock pve node - the extracted rootfs plus the raw/qcow2 disk would
         # be built in ram alongside the running cluster
         local_exec(f'sudo env PVE_MICROVM_TMP_ROOT=/var/cache/pve-microvm \
-bash {microvm_template} --image {oci_image} --vmid {cluster_id} \
+bash {microvm_template} --image {quote(oci_image)} --vmid {cluster_id} \
 --name {cluster_name}-i0 --storage {proxmox_storage} --disk-size 4G --memory {vm_ram * 1024} \
---cores {vm_cpu} --bridge {network_bridge} --refresh --profile standard --no-docker \
+--cores {vm_cpu} --bridge {network_bridge} --profile standard --no-docker{refresh_arg}{trust_arg} \
 > kopsrox-image.log 2>&1 || {{ tail -n 30 kopsrox-image.log >&2; exit 1; }}')
     kplan_tick()
 
@@ -219,7 +251,9 @@ def image_destroy() -> None:
 def run(cmd: str, arg: str | None = None) -> None:
 
     if cmd == 'create':
-        image_create()
+        if arg not in (None, '--trust-image'):
+            kabort('image_create', 'usage: ./kopsrox.py image create [--trust-image]')
+        image_create(trust_image=arg == '--trust-image')
 
     if cmd == 'info':
         image_info()

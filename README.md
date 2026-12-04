@@ -17,8 +17,8 @@ latest release: https://github.com/teamzuzu/kopsrox/releases
 
 ## Requirements
 
-- A Proxmox VE host with root access, or a user that can `sudo` without a password — kopsrox runs directly on the Proxmox node, and checks this on startup.
-- [pve-microvm](https://github.com/rcarmo/pve-microvm) v0.3.24 or later, installed on the node. kopsrox supports [v0.4.3](https://github.com/rcarmo/pve-microvm/releases/tag/v0.4.3) and reports newer releases when you run `./kopsrox.py config check`.
+- A Proxmox VE 9.0 or later host with root access, or a user that can `sudo` without a password — kopsrox runs directly on the Proxmox node, and checks this on startup.
+- [pve-microvm](https://github.com/rcarmo/pve-microvm) v0.3.24 or later, installed on the node. The latest release reviewed for kopsrox compatibility is [v0.4.6](https://github.com/rcarmo/pve-microvm/releases/tag/v0.4.6). Run `./kopsrox.py config check` to check for newer releases.
 - A network with internet access, configured in Proxmox as a bridge or a Proxmox SDN network.
 - A range of 10 free VM IDs (for example, 600–610).
 - A range of 10 free IPs on that network (for example, 192.168.0.160–192.168.0.170).
@@ -45,7 +45,11 @@ curl -sLO $(curl -s https://api.github.com/repos/rcarmo/pve-microvm/releases/lat
 sudo dpkg -i pve-microvm_*.deb
 ```
 
-With pve-microvm v0.4.3 or later, `image create` lets upstream validate that `proxmox_storage` is enabled, active on this node, and supports VM disks before replacing a stopped template. The v0.4.3 storage changes apply to future image builds and require no guest restart or kernel rebuild.
+With pve-microvm v0.4.4 or later, `image create` requires a free template ID. To rebuild at the same ID, retire the old template with `./kopsrox.py image destroy` once it is safe to remove. Proxmox can block removal while linked clones still depend on the template. Upstream validates that `proxmox_storage` is enabled, active on this node, and supports VM disks.
+
+With pve-microvm v0.4.6, builds require `image create --trust-image`. Use this flag only after you verify that you trust the configured `oci_image`. Template preparation executes image code as root on the Proxmox host.
+
+New templates built with v0.4.6 inherit the upstream guest agent's virtio-port discovery fix. For existing guests or templates, apply the [upstream guest-agent repair](https://github.com/rcarmo/pve-microvm/blob/v0.4.6/docs/known-issues.md#repair-guest-agent-discovery-in-an-existing-guest) or rebuild and use the new template for future clones. The host package upgrade alone requires no kopsrox kernel rebuild or guest restart.
 
 If a failed build leaves a regular VM at the template ID, `image create` stops and prints the recovery commands. Check `kopsrox-image.log` and inspect the VM with `sudo qm config <vmid>` and `sudo qm status <vmid>`. Once you confirm it is safe to remove, shut it down if running with `sudo qm shutdown <vmid>`, then remove it with `sudo qm destroy <vmid>` and retry `image create`.
 
@@ -55,7 +59,7 @@ Build the kopsrox microvm kernel. This is a one-time step — the stock pve-micr
 ./dev/build-kopsrox-kernel.sh
 ```
 
-This fetches [pve-microvm's kernel builder](https://github.com/rcarmo/pve-microvm/tree/main/kernel), merges in the k3s configuration fragment from `lib/scripts/kopsrox-kernel.config`, and installs `/usr/share/pve-microvm/vmlinuz-kopsrox` and `initrd-kopsrox`. 
+This fetches [pve-microvm's kernel builder](https://github.com/rcarmo/pve-microvm/tree/main/kernel), merges in the k3s configuration fragment from `lib/scripts/kopsrox-kernel.config`, and installs `/usr/share/pve-microvm/vmlinuz-kopsrox` and `initrd-kopsrox`. The upstream builder checks for a statically linked BusyBox with the applets its initrd needs.
 
 ## Configuration
 
@@ -103,7 +107,7 @@ With `kopsrox.ini` configured, a cluster is three commands away.
 **Build the image** Builds a microvm template from the configured OCI image with k3s already baked in (takes a few minutes — watch `kopsrox-image.log` if curious):
 
 ```
-./kopsrox.py image create
+./kopsrox.py image create --trust-image
 ```
 
 **Create the cluster** 
