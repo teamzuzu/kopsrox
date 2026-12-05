@@ -306,6 +306,16 @@ def init(verb: str, cmd: str) -> None:
     if g['proxmox_storage'] not in storage_names:
         kabort(g['kname'], f'{g["proxmox_storage"]} storage not found in /etc/pve/storage.cfg on {proxmox_node}')
 
+    vm_storage = g['proxmox_vm_storage']
+    # Check before restore removes any existing nodes. Normal clones validate their target in qm.
+    if vm_storage and (verb, cmd) in {('config', 'check'), ('cluster', 'restore')}:
+        result = pve_run(['pvesh', 'get', f'/nodes/{proxmox_node}/storage', '--storage', vm_storage,
+                          '--content', 'images', '--enabled', '1', '--output-format', 'json'],
+                         check = False, kname = g['kname'])
+        if result.returncode or not any(store.get('active') for store in json.loads(result.stdout)):
+            kabort(g['kname'], f'proxmox_vm_storage {vm_storage} must be enabled, active on '
+                   f'{proxmox_node}, and support VM disk images')
+
     disc_vms = {}
     for line in vms_block.splitlines():
         parts = line.split()

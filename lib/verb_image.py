@@ -118,11 +118,10 @@ def patch_microvm_template() -> str:
     return patched_path
 
 
-def image_create(trust_image: bool = False) -> None:
+def image_create() -> None:
     kname = 'image_'
     microvm_version = kopsrox_config.microvm_ver
     requires_free_id = debian_version_at_least(microvm_version, '0.4.4~')
-    requires_trust = debian_version_at_least(microvm_version, '0.4.6~')
 
     current_config = kopsrox_config.template_conf.split('\n[', 1)[0]
     if cluster_id in disc_vms and not re.search(r'^template:[ \t]*1[ \t]*$', current_config, re.MULTILINE):
@@ -138,11 +137,6 @@ def image_create(trust_image: bool = False) -> None:
         kabort(f'{kname}check',
                f'pve-microvm requires a free ID, and template {cluster_id} already exists. '
                'Use ./kopsrox.py image destroy to retire it when it is safe to remove, then retry.')
-
-    if requires_trust and not trust_image:
-        kabort(f'{kname}check',
-               f'Template preparation runs code from {oci_image} as host root. '
-               'If you trust this image, run ./kopsrox.py image create --trust-image.')
 
     kplan(7, f'creating {cluster_name}-i0 / {oci_image}')
 
@@ -172,7 +166,7 @@ def image_create(trust_image: bool = False) -> None:
     if not debian_version_at_least(microvm_version, '0.4.3~') and cluster_id in disc_vms:
         prox_destroy(cluster_id)
     refresh_arg = '' if requires_free_id else ' --refresh'
-    trust_arg = ' --trust-image' if requires_trust else ''
+    trust_arg = ' --trust-image' if debian_version_at_least(microvm_version, '0.4.6~') else ''
 
     with kstep(f'{kname}template', f'creating {cluster_name} template') as step:
         # pve-microvm >= 0.3.27 resolves its scratch root to /tmp, which is tmpfs
@@ -251,9 +245,7 @@ def image_destroy() -> None:
 def run(cmd: str, arg: str | None = None) -> None:
 
     if cmd == 'create':
-        if arg not in (None, '--trust-image'):
-            kabort('image_create', 'usage: ./kopsrox.py image create [--trust-image]')
-        image_create(trust_image=arg == '--trust-image')
+        image_create()
 
     if cmd == 'info':
         image_info()

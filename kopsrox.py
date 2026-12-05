@@ -69,9 +69,7 @@ def cmds_help(verb):
     print('commands:')
     for verb_cmd in list(cmds[verb]):
 
-        if (verb, verb_cmd) == ('image', 'create'):
-            print('- create [--trust-image]')
-        elif cmds[verb][verb_cmd]:
+        if cmds[verb][verb_cmd]:
             print(f'- {verb_cmd} [{cmds[verb][verb_cmd]}]')
         else:
             print(f'- {verb_cmd}')

@@ -47,11 +47,13 @@ sudo dpkg -i pve-microvm_*.deb
 
 With pve-microvm v0.4.4 or later, `image create` requires a free template ID. To rebuild at the same ID, retire the old template with `./kopsrox.py image destroy` once it is safe to remove. Proxmox can block removal while linked clones still depend on the template. Upstream validates that `proxmox_storage` is enabled, active on this node, and supports VM disks.
 
-With pve-microvm v0.4.6, builds require `image create --trust-image`. Use this flag only after you verify that you trust the configured `oci_image`. Template preparation executes image code as root on the Proxmox host.
+`image create` trusts the configured `oci_image` automatically. Use an OCI image from a source you trust because template preparation runs image code as root on the Proxmox host.
 
 New templates built with v0.4.6 inherit the upstream guest agent's virtio-port discovery fix. For existing guests or templates, apply the [upstream guest-agent repair](https://github.com/rcarmo/pve-microvm/blob/v0.4.6/docs/known-issues.md#repair-guest-agent-discovery-in-an-existing-guest) or rebuild and use the new template for future clones. The host package upgrade alone requires no kopsrox kernel rebuild or guest restart.
 
 If a failed build leaves a regular VM at the template ID, `image create` stops and prints the recovery commands. Check `kopsrox-image.log` and inspect the VM with `sudo qm config <vmid>` and `sudo qm status <vmid>`. Once you confirm it is safe to remove, shut it down if running with `sudo qm shutdown <vmid>`, then remove it with `sudo qm destroy <vmid>` and retry `image create`.
+
+`config check` flags LVM image storage that offers qcow2. Proxmox deactivates the imported logical volume before pve-microvm verifies it, which can leave a regular VM with an unused disk and the error `imported backing volume is missing or empty`. Choose different template storage with `proxmox_storage`. The VM disk storage can be configured separately with `proxmox_vm_storage`.
 
 Build the kopsrox microvm kernel. This is a one-time step — the stock pve-microvm kernel is missing features k3s requires, such as VXLAN and veth:
 
@@ -67,11 +69,22 @@ Run `./kopsrox.py` once and a default `kopsrox.ini` will be generated. Edit it f
 
 | Option | Purpose |
 | --- | --- |
+| `proxmox_storage` | Proxmox storage for the image template. |
+| `proxmox_vm_storage` | Optional Proxmox storage for new masters, workers, and utility VMs. Setting it creates full clones on that storage. Leave it blank to use linked clones on the template storage. |
 | `localsshkey` | **required** make sure you have working ssh access |
 | `network_bridge` | The Proxmox bridge nodes attach to. For a Proxmox SDN, give the zone and vnet as `sdn/<zone>/<vnet>`. The image template is built on this bridge too, so it must have internet access. |
 | `network_mtu` | Applied inside each node. Set to 1450 when using a Proxmox SDN network. |
 | `nfs_server` / `nfs_path` | Optional. Set both to add an `nfs` storage class backed by an external NFS server, alongside the default local-path. Baked into the image, so changing them needs an `image create`. |
 | `s3_*` | **required** `s3_region` is optional; the rest must be real values — kopsrox refuses to run while they are still the placeholders the generated ini ships with. |
+
+For example, install the image template on `local-lvm` and put new VM disks on a storage named `fast-zfs`.
+
+```ini
+proxmox_storage = local-lvm
+proxmox_vm_storage = fast-zfs
+```
+
+`config check` verifies that the VM storage is enabled, active on the node, and supports VM disk images. The setting applies to newly cloned VMs, including during cluster restore. Existing VM disks stay where they are, and you can reuse the current template.
 
 ### VM ID and IP layout
 
@@ -107,7 +120,7 @@ With `kopsrox.ini` configured, a cluster is three commands away.
 **Build the image** Builds a microvm template from the configured OCI image with k3s already baked in (takes a few minutes — watch `kopsrox-image.log` if curious):
 
 ```
-./kopsrox.py image create --trust-image
+./kopsrox.py image create
 ```
 
 **Create the cluster** 

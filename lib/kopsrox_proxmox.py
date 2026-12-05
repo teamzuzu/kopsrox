@@ -14,6 +14,7 @@ from kopsrox_config import (
     network_mask,
     network_mtu,
     proxmox_node,
+    proxmox_vm_storage,
     pve_run,
     vm_cpu,
     vm_disk,
@@ -272,7 +273,10 @@ def clone(vmid: int) -> None:
     hostname = vmnames[vmid]
 
     with kstep('proxmox_clone', f'building {hostname}'):
-        pve_run(['qm', 'clone', str(cluster_id), str(vmid)], kname = 'proxmox_clone')
+        clone_args = ['qm', 'clone', str(cluster_id), str(vmid)]
+        if proxmox_vm_storage:
+            clone_args.extend(['--full', '1', '--storage', proxmox_vm_storage])
+        pve_run(clone_args, kname = 'proxmox_clone')
 
         pve_run(['qm', 'set', str(vmid),
                  '--name', hostname,

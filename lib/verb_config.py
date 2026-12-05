@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 
+import json
 import re
 from configparser import ConfigParser
 
 from kopsrox_schema import unknown_options
 from kopsrox_config import (bucket, cluster_id, cluster_name, config_drift, disc_vms, kernel_notice,
-                            masterid, microvm_release_notice, proxmox_storage, s3_endpoint, vmnames)
+                            masterid, microvm_release_notice, proxmox_node, proxmox_storage,
+                            proxmox_vm_storage, pve_run, s3_endpoint, template_conf, vmnames)
 from kopsrox_kmsg import kmsg
 from kopsrox_proxmox import qa_exec
 
@@ -24,10 +26,18 @@ def config_check() -> None:
              f'check for typos: {", ".join(unknown)}', 'sys')
     else:
         kmsg(f'{kname}ini', 'kopsrox.ini valid', 'info')
-    kmsg(f'{kname}storage', f'{proxmox_storage} found', 'info')
+    image_storage_check(f'{kname}storage')
+    if proxmox_vm_storage:
+        kmsg(f'{kname}storage', f'VM storage {proxmox_vm_storage} active', 'info')
 
-    if cluster_id in disc_vms:
+    current = template_conf.split('\n[', 1)[0]
+    if re.search(r'^template:[ \t]*1[ \t]*$', current, re.MULTILINE):
         kmsg(f'{kname}image', f'{vmnames[cluster_id]} present', 'info')
+    elif cluster_id in disc_vms:
+        unused = re.findall(r'^unused\d+:\s*([^,\s]+)', current, re.MULTILINE)
+        disks = f' Unused volumes: {", ".join(unused)}.' if unused else ''
+        kmsg(f'{kname}image', f'VM {cluster_id} occupies the template ID and may be left over from a failed build.'
+             f'{disks} Inspect it with sudo qm config {cluster_id}.', 'err')
     else:
         kmsg(f'{kname}image', f'{cluster_name} image not found - run "image create"', 'sys')
 
@@ -40,6 +50,26 @@ def config_check() -> None:
     s3_check(kname)
     microvm_release_notice(f'{kname}microvm')
     kernel_notice(f'{kname}kernel')
+
+
+def image_storage_check(kname: str) -> None:
+    result = pve_run(['pvesh', 'get', f'/nodes/{proxmox_node}/storage', '--storage', proxmox_storage,
+                      '--content', 'images', '--enabled', '1', '--format', '1', '--output-format', 'json'],
+                     check = False, kname = kname)
+    storage = next(iter(json.loads(result.stdout)), {}) if result.returncode == 0 else {}
+    formats = storage.get('formats', {}).get('supported')
+    if formats is None:
+        formats = storage.get('format', [{}])[0]
+    if not storage.get('active'):
+        kmsg(kname, f'Image storage {proxmox_storage} must be enabled, active on {proxmox_node}, '
+             'and support VM disk images.', 'err')
+    elif storage.get('type') == 'lvm' and 'qcow2' in formats:
+        kmsg(kname, f'Template disk verification fails on {proxmox_storage}. '
+             'Proxmox deactivates the qcow2 LVM volume after import, leaving pve-microvm '
+             'without a device to verify. The error is "imported backing volume is missing or empty". '
+             'Set proxmox_storage to a different datastore for the template.', 'err')
+    else:
+        kmsg(kname, f'Image storage {proxmox_storage} active', 'info')
 
 
 # the schema proves s3 is filled in, not that it works. only the master can prove

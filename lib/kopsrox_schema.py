@@ -62,7 +62,9 @@ S3_REQUIRED = 'kopsrox needs a real s3 bucket for etcd snapshots and cluster res
 
 # every kopsrox.ini option in ini order - adding an option means adding one entry here
 SCHEMA = [
-    opt('proxmox_storage', 'the proxmox storage to use for kopsrox - needs to be available on the proxmox node', 'local-lvm'),
+    opt('proxmox_storage', 'Proxmox storage for the image template', 'local-lvm'),
+    opt('proxmox_vm_storage', 'optional Proxmox storage for new VM disks; blank uses linked clones on the template storage',
+        '', blank_ok = True, commented = True),
     opt('oci_image', 'the OCI image used to build the microvm template ( via pve-microvm-template )', 'ubuntu:26.04'),
     opt('microvm_kernel', 'kernel/initrd used to boot kopsrox microvms - built with dev/build-kopsrox-kernel.sh',
         '/usr/share/pve-microvm/vmlinuz-kopsrox', commented = True),

@@ -55,6 +55,15 @@ assert values['access_key'] == VALID_S3['s3_access-key'], 'hyphenated ini name m
 assert values['microvm_kernel'] == '/usr/share/pve-microvm/vmlinuz-kopsrox'
 assert values['microvm_initrd'] == '/usr/share/pve-microvm/initrd-kopsrox'
 assert values['extra_packages'] == 'nfs-common'
+assert values['proxmox_vm_storage'] == ''
+
+parser = fresh_parser()
+parser.set('kopsrox', 'proxmox_vm_storage', 'fast-zfs')
+values = validate(parser)
+assert values['proxmox_storage'] == 'local-lvm'
+assert values['proxmox_vm_storage'] == 'fast-zfs'
+parser.set('kopsrox', 'proxmox_vm_storage', '')
+assert validate(parser)['proxmox_vm_storage'] == ''
 
 for entry in SCHEMA:
   assert entry['var'].isidentifier(), entry['var']
