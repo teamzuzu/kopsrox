@@ -86,6 +86,8 @@ proxmox_vm_storage = fast-zfs
 
 `config check` verifies that the VM storage is enabled, active on the node, and supports VM disk images. The setting applies to newly cloned VMs, including during cluster restore. Existing VM disks stay where they are, and you can reuse the current template.
 
+New templates and VMs explicitly set the Proxmox CPU type to `host`. Older microVMs with no CPU type set may display `kvm64` in Proxmox while using the pve-microvm default of `host` at runtime.
+
 ### VM ID and IP layout
 
 kopsrox uses a static ID/IP scheme derived from `cluster_id` and `network_ip`. For example:

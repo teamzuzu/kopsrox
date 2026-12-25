@@ -281,6 +281,7 @@ def clone(vmid: int) -> None:
         pve_run(['qm', 'set', str(vmid),
                  '--name', hostname,
                  '--onboot', '1',
+                 '--cpu', 'host',
                  '--cores', str(vm_cpu),
                  '--memory', str(memory),
                  '--balloon', '0',

@@ -181,8 +181,9 @@ bash {microvm_template} --image {quote(oci_image)} --vmid {cluster_id} \
 
     # upstream kernels enable apparmor by default, and containerd then needs an
     # apparmor_parser the image does not ship - every pod would fail to start
-    local_exec(f'sudo qm set {cluster_id} --args \'-kernel {microvm_kernel} \
--initrd {microvm_initrd} -append "rdinit=/init console=ttyS0 root=/dev/vda rw ipv6.disable=1 net.ifnames=0 apparmor=0"\'')
+    pve_run(['qm', 'set', str(cluster_id), '--cpu', 'host',
+             '--args', f'-kernel {microvm_kernel} -initrd {microvm_initrd} '
+             '-append "rdinit=/init console=ttyS0 root=/dev/vda rw ipv6.disable=1 net.ifnames=0 apparmor=0"'])
     kplan_tick()
 
     with kstep(f'{kname}k3s', f'installing {k3s_version}') as step:
