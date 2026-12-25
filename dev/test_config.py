@@ -173,7 +173,7 @@ import kopsrox_config
 from kopsrox_config import config_drift, config_hash, IMAGE_CONFIG_OPTS, CLUSTER_CONFIG_OPTS
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, mock_open, patch
 
 with patch.object(kopsrox_config.requests, 'get') as get, patch.object(kopsrox_config, 'kmsg') as log:
   release = {'tag_name': 'v0.4.3', 'assets': [{'name': 'pve-microvm_0.4.3-1_all.deb'}]}
@@ -310,5 +310,71 @@ with (patch.object(parser, 'read'),
     destroy.assert_called_once_with(template_id)
     log.assert_not_called()
   pve.assert_called_once()
+
+template_conf = f'name: rancher-i0\ntemplate: 1\nscsi0: {volume},size=4G\n'
+with (contextlib.redirect_stdout(io.StringIO()) as output,
+      patch.object(output, 'isatty', return_value=True),
+      patch.object(sys.stdin, 'isatty', return_value=True) as terminal,
+      patch('builtins.input') as prompt,
+      patch('builtins.open', mock_open()),
+      patch.object(verb_image.os.path, 'isfile', return_value=True),
+      patch.multiple(kopsrox_config, create=True, microvm_ver='0.4.7-1',
+                     template_conf=template_conf, missing_kernel_files=lambda: ''),
+      patch.multiple(verb_image, patch_microvm_template=Mock(return_value='/tmp/template.sh'),
+                     pve_run=Mock(), local_exec=Mock(), qa_write=Mock(),
+                     qa_exec=Mock(return_value='installed'), kplan=Mock(), kplan_tick=Mock(),
+                     kstep=lambda *args: contextlib.nullcontext(), kopsrox_manifest=Mock(return_value=''),
+                     k3s_config=Mock(return_value=''), k3s_registries=Mock(return_value=''))):
+  prompt.return_value = ''
+  verb_image.image_create()
+  assert f'rancher-i0 (VM {template_id})' in prompt.call_args.args[0]
+  verb_image.pve_run.assert_not_called()
+  verb_image.local_exec.assert_not_called()
+
+  prompt.reset_mock()
+  terminal.return_value = False
+  try:
+    verb_image.image_create()
+  except SystemExit as e:
+    assert e.code == 1
+  else:
+    raise AssertionError('non-interactive replacement must fail')
+  prompt.assert_not_called()
+  verb_image.pve_run.assert_not_called()
+  verb_image.local_exec.assert_not_called()
+
+  terminal.return_value = True
+  prompt.return_value = 'yes'
+  verb_image.pve_run.return_value.stdout = template_conf.replace('name: rancher-i0', 'name: different')
+  try:
+    verb_image.image_create()
+  except SystemExit as e:
+    assert e.code == 1
+  else:
+    raise AssertionError('replacement must stop if the template config changed')
+  assert 'changed during setup' in output.getvalue()
+  verb_image.pve_run.assert_called_once_with(['cat', f'/etc/pve/qemu-server/{template_id}.conf'],
+                                             kname='image_check')
+  verb_image.local_exec.assert_not_called()
+
+  verb_image.pve_run.reset_mock()
+  verb_image.pve_run.return_value.stdout = template_conf
+  verb_image.pve_run.side_effect = [verb_image.pve_run.return_value, SystemExit(1)]
+  try:
+    verb_image.image_create()
+  except SystemExit as e:
+    assert e.code == 1
+  else:
+    raise AssertionError('replacement must stop if Proxmox refuses deletion')
+  verb_image.local_exec.assert_not_called()
+
+  verb_image.pve_run.reset_mock()
+  verb_image.pve_run.side_effect = None
+  build = Mock()
+  build.attach_mock(verb_image.pve_run, 'pve_run')
+  build.attach_mock(verb_image.local_exec, 'local_exec')
+  verb_image.image_create()
+  assert build.mock_calls[1].args[0] == ['qm', 'destroy', str(template_id)]
+  assert build.mock_calls[2][0] == 'local_exec' and '--refresh' not in build.mock_calls[2].args[0]
 
 print('config schema tests OK')

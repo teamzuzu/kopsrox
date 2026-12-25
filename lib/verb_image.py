@@ -2,6 +2,7 @@
 
 import os
 import re
+import sys
 from datetime import datetime
 from shlex import quote
 
@@ -131,10 +132,21 @@ def image_create() -> None:
                f'sudo qm shutdown {cluster_id}, then run sudo qm destroy {cluster_id}.\n'
                'Retry ./kopsrox.py image create after removing the VM.')
 
-    if requires_free_id and cluster_id in disc_vms:
-        kabort(f'{kname}check',
-               f'pve-microvm requires a free ID, and template {cluster_id} already exists. '
-               'Use ./kopsrox.py image destroy to retire it when it is safe to remove, then retry.')
+    replace_template = requires_free_id and cluster_id in disc_vms
+    if replace_template:
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            kabort(f'{kname}check',
+                   f'Template {cluster_id} already exists. Run image create in a terminal to confirm replacement.')
+        name_match = re.search(r'^name:[ \t]*([^\n]+)$', current_config, re.MULTILINE)
+        template = f'{name_match[1]} (VM {cluster_id})' if name_match else f'VM {cluster_id}'
+        try:
+            answer = input(f'Permanently remove template {template} and build a replacement? [y/N] ')
+        except (EOFError, KeyboardInterrupt):
+            print()
+            answer = ''
+        if answer.strip().lower() not in ('y', 'yes'):
+            kmsg(f'{kname}create', 'Image creation cancelled.')
+            return
 
     kplan(7, f'creating {cluster_name}-i0 / {oci_image}')
 
@@ -161,7 +173,13 @@ def image_create() -> None:
 
     microvm_template = patch_microvm_template()
     # v0.4.3 checks storage before removing an existing template.
-    if not debian_version_at_least(microvm_version, '0.4.3~') and cluster_id in disc_vms:
+    if replace_template:
+        live_config = pve_run(['cat', f'/etc/pve/qemu-server/{cluster_id}.conf'], kname = f'{kname}check')
+        if live_config.stdout.strip() != kopsrox_config.template_conf.strip():
+            kabort(f'{kname}check', f'Template VM {cluster_id} changed during setup. Inspect it and retry.')
+        with kstep(f'{kname}remove', f'removing template {template}'):
+            pve_run(['qm', 'destroy', str(cluster_id)], kname = f'{kname}remove')
+    elif not debian_version_at_least(microvm_version, '0.4.3~') and cluster_id in disc_vms:
         prox_destroy(cluster_id)
     refresh_arg = '' if requires_free_id else ' --refresh'
     trust_arg = ' --trust-image' if debian_version_at_least(microvm_version, '0.4.6~') else ''

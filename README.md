@@ -45,7 +45,7 @@ curl -sLO $(curl -s https://api.github.com/repos/rcarmo/pve-microvm/releases/lat
 sudo dpkg -i pve-microvm_*.deb
 ```
 
-With pve-microvm v0.4.4 or later, `image create` requires a free template ID. To rebuild at the same ID, retire the old template with `./kopsrox.py image destroy` once it is safe to remove. Proxmox can block removal while linked clones still depend on the template. Upstream validates that `proxmox_storage` is enabled, active on this node, and supports VM disks.
+With pve-microvm v0.4.4 or later, `image create` asks before deleting an existing template and rebuilding it at the same ID. Press Enter to cancel or answer `y` to proceed. This confirmation requires a terminal. Proxmox can block removal while linked clones still depend on the template. Upstream validates that `proxmox_storage` is enabled, active on this node, and supports VM disks.
 
 `image create` trusts the configured `oci_image` automatically. Use an OCI image from a source you trust because template preparation runs image code as root on the Proxmox host.
 
