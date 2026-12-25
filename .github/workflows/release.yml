@@ -22,6 +22,9 @@ jobs:
           python3 -m py_compile kopsrox.py lib/*.py
           bash -n dev/*.sh
 
+      - name: check kernel build output paths
+        run: python3 dev/test_kernel_build.py
+
       # clean tarball of the tagged tree
       - name: package
         run: git archive --format=tar.gz --prefix=kopsrox-${{ github.ref_name }}/ -o kopsrox-${{ github.ref_name }}.tar.gz ${{ github.ref_name }}

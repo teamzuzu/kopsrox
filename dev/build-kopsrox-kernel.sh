@@ -60,18 +60,21 @@ chmod +x kernel/build-kernel.sh
 # kopsrox's options winning if upstream ever sets one of them differently
 cat "$REPO/lib/scripts/kopsrox-kernel.config" >> kernel/pve-microvm-overlay.config
 
-# pin the scratch root the env helper would otherwise resolve to on its own, and
-# build into it - >= 0.3.27 rejects an --output that is not below its build dir
+# use the same scratch resolver as the builder, including PROJECT_TMP_ROOT.
+# the output parent must be an existing subdirectory of the resolved build dir.
 export PVE_MICROVM_TMP_ROOT=$WORK/pve-microvm
-BUILD_OUT=$PVE_MICROVM_TMP_ROOT/build
+source tools/pve-microvm-env.sh
+pve_microvm_env kernel
+BUILD_OUT="$PVE_MICROVM_BUILD_DIR/kopsrox"
+mkdir -p "$BUILD_OUT"
 
 # build - initrd lands next to the kernel as initrd-microvm
-./kernel/build-kernel.sh --output $BUILD_OUT/vmlinuz-kopsrox \
+./kernel/build-kernel.sh --output "$BUILD_OUT/vmlinuz-kopsrox" \
     | grep -v -e 'Install to Proxmox node:' -e 'scp .*root@pve-node'
 
 # install
-sudo install -m 644 $BUILD_OUT/vmlinuz-kopsrox $INSTALL_DIR/vmlinuz-kopsrox
-sudo install -m 644 $BUILD_OUT/initrd-microvm $INSTALL_DIR/initrd-kopsrox
+sudo install -m 644 "$BUILD_OUT/vmlinuz-kopsrox" "$INSTALL_DIR/vmlinuz-kopsrox"
+sudo install -m 644 "$BUILD_OUT/initrd-microvm" "$INSTALL_DIR/initrd-kopsrox"
 
 # fingerprint of what this kernel was built from - kopsrox_config compares it to
 # detect an upstream config change that leaves kernel/version alone. the byte
