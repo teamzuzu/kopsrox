@@ -282,4 +282,33 @@ assert calls == [['sudo', '-n', 'true']], calls
 result, calls = with_sudo(euid = 1000, returncode = 1)
 assert result == 1, f'sudo needing a password must abort with exit 1, got {result}'
 
+parser = fresh_parser()
+settings = validate(parser)
+template_id = settings['cluster_id']
+volume = f'qnap-iscsi:vm-{template_id}-disk-2.qcow2'
+discovery = (f"##STORAGE\nlvm: {settings['proxmox_storage']}\n##VMS\n{template_id} stopped\n"
+             f'##TEMPLATECONF\n#k3s_version: v0.0.1\nscsi0: {volume},size=4G\n'
+             f'[old]\nscsi0: qnap-iscsi:vm-{template_id}-disk-0,size=4G\n##MASTERCONF\n')
+with (patch.object(parser, 'read'),
+      patch.object(kopsrox_config, 'ConfigParser', return_value=parser),
+      patch.object(kopsrox_config.os.path, 'isdir', return_value=True),
+      patch.object(kopsrox_config, 'sudo_check'),
+      patch.object(kopsrox_config, 'pve_run') as pve,
+      patch.object(kopsrox_config, 'kmsg') as log):
+  pve.return_value.stdout = discovery
+  kopsrox_config.init('image', 'destroy')
+  assert config_drift(), 'expected the old template version to produce drift'
+  log.assert_not_called()
+  kopsrox_config.image_info()
+  log.assert_called_with('image_storage', volume)
+
+  import verb_image
+  with (patch.object(verb_image, 'prox_destroy') as destroy,
+        patch.object(kopsrox_config, 'cloud_image_disk', '')):
+    log.reset_mock()
+    verb_image.image_destroy()
+    destroy.assert_called_once_with(template_id)
+    log.assert_not_called()
+  pve.assert_called_once()
+
 print('config schema tests OK')

@@ -69,9 +69,10 @@ def config_hash(names) -> str:
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
-# the commands that resolve drift - they must not nag about what they are fixing
-RESOLVING_CMDS = {('image', 'create'), ('cluster', 'create'), ('cluster', 'update'),
-                  ('cluster', 'restore'), ('config', 'check')}
+# skip the pre-command drift reminder when replacing or removing the template,
+# applying cluster settings, or reporting the full check
+NO_DRIFT_NOTICE_CMDS = {('image', 'create'), ('image', 'destroy'), ('cluster', 'create'),
+                       ('cluster', 'update'), ('cluster', 'restore'), ('config', 'check')}
 
 # create builds the image, destroy is idempotent and config check validates an
 # ini before the first build - the rest cannot do anything useful without one
@@ -245,7 +246,7 @@ def local_exec(cmd: str) -> subprocess.CompletedProcess:
 def image_info() -> None:
     kname = f'image_'
     kmsg(f'{kname}desc', cloud_image_desc)
-    kmsg(f'{kname}storage', f'{kopsrox_img()}')
+    kmsg(f'{kname}storage', kopsrox_img() or 'no template disk found')
 
 
 def init(verb: str, cmd: str) -> None:
@@ -336,7 +337,8 @@ def init(verb: str, cmd: str) -> None:
     desc_lines = [unquote(line[1:]) for line in cfg.splitlines() if line.startswith('#')]
     g['cloud_image_desc'] = '\n'.join(desc_lines)
     g['cloud_image_disk'] = ''
-    disk_match = re.search(rf'(\S+:\S*{cluster_id}-disk-0)', cfg)
+    current_config = cfg.split('\n[', 1)[0]
+    disk_match = re.search(r'^scsi0:[ \t]*(?:file=)?([^,\s]+)', current_config, re.MULTILINE)
     if disk_match:
         g['cloud_image_disk'] = disk_match.group(1)
 
@@ -348,7 +350,7 @@ def init(verb: str, cmd: str) -> None:
     g['cluster_config_hash_baked'] = cluster_hash_match.group(1) if cluster_hash_match else ''
 
     # the detail lives in "config check" - a normal run only points at it
-    if (verb, cmd) not in RESOLVING_CMDS and config_drift():
+    if (verb, cmd) not in NO_DRIFT_NOTICE_CMDS and config_drift():
         kmsg(g['kname'], 'config drift detected - run "./kopsrox.py config check"', 'sys')
 
     if verb in ['cluster', 'k3s', 'etcd', 'node']:

@@ -11,7 +11,6 @@ import kopsrox_config
 from kopsrox_artifacts import k3s_config, k3s_registries, kopsrox_manifest
 from kopsrox_config import (
     IMAGE_CONFIG_OPTS,
-    cloud_image_desc,
     cluster_id,
     cluster_name,
     config_hash,
@@ -20,7 +19,6 @@ from kopsrox_config import (
     extra_packages,
     image_info,
     k3s_version,
-    kopsrox_img,
     local_exec,
     localpass,
     localsshkey,
@@ -232,14 +230,11 @@ config_hash: {config_hash(IMAGE_CONFIG_OPTS)}'''
     pve_run(['qm', 'set', str(cluster_id), '--description', image_desc, '--tags', f'{cluster_name}'])
     kplan_tick()
 
-# idempotent - a destroy whose target is already gone has done its job. this also
-# skips kopsrox_img(), whose pvesm fallback would be a ~1.4s spawn for nothing
 def image_destroy() -> None:
     kname = 'image_'
     if cluster_id not in disc_vms:
         kmsg(f'{kname}destroy', f'{vmnames[cluster_id]} does not exist - nothing to do')
         return
-    kmsg(f'{kname}destroy', f'{kopsrox_img()}/{cloud_image_desc}', 'sys')
     prox_destroy(cluster_id)
 
 
